@@ -12,23 +12,30 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { useBuildingStore, AnalysisResult, AnalysisStep } from "@/store/use-building-store";
+import {
+  useBuildingStore,
+  type AnalysisResult,
+  type AnalysisStep,
+} from "@/store/use-building-store";
+import type { AnalysisResponse, ExteriorCalculation } from "@/lib/ai/types";
 
 const PROVIDERS = [
   {
     label: "Anthropic",
     value: "anthropic",
     models: [
-      { label: "Claude Sonnet 4.5", value: "claude-sonnet-4-5-20250514" },
-      { label: "Claude Haiku 3.5", value: "claude-3-5-haiku-20241022" },
+      { label: "Claude Sonnet 4.6", value: "claude-sonnet-4.6" },
+      { label: "Claude Sonnet 4.5", value: "claude-sonnet-4.5" },
+      { label: "Claude Haiku 4.5", value: "claude-haiku-4.5" },
     ],
   },
   {
     label: "OpenAI",
     value: "openai",
     models: [
+      { label: "GPT-5.4", value: "gpt-5.4" },
+      { label: "GPT-5.4 Mini", value: "gpt-5.4-mini" },
       { label: "GPT-4o", value: "gpt-4o" },
-      { label: "GPT-4o Mini", value: "gpt-4o-mini" },
     ],
   },
   {
@@ -37,17 +44,18 @@ const PROVIDERS = [
     models: [
       { label: "Gemini 2.5 Pro", value: "gemini-2.5-pro" },
       { label: "Gemini 2.5 Flash", value: "gemini-2.5-flash" },
+      { label: "Gemini 3.1 Pro Preview", value: "gemini-3.1-pro-preview" },
     ],
   },
 ];
 
 const STEP_LABELS: Record<string, string> = {
   idle: "Ready",
-  uploading: "Uploading files...",
+  uploading: "Preparing images...",
   converting: "Converting PDF to images...",
-  "analyzing-floor-plan": "Analyzing floor plan...",
-  "analyzing-elevation": "Analyzing elevation...",
-  "analyzing-section": "Analyzing section...",
+  "analyzing-floor-plan": "Step 1/3 — Analyzing floor plan...",
+  "analyzing-elevation": "Step 2/3 — Analyzing elevation...",
+  "analyzing-section": "Step 3/3 — Analyzing section...",
   calculating: "Calculating results...",
   complete: "Analysis complete",
   error: "Analysis failed",
@@ -55,18 +63,55 @@ const STEP_LABELS: Record<string, string> = {
 
 const STEP_PROGRESS: Record<string, number> = {
   idle: 0,
-  uploading: 10,
-  converting: 20,
-  "analyzing-floor-plan": 40,
-  "analyzing-elevation": 60,
+  uploading: 5,
+  converting: 10,
+  "analyzing-floor-plan": 30,
+  "analyzing-elevation": 55,
   "analyzing-section": 75,
   calculating: 90,
   complete: 100,
   error: 0,
 };
 
+function convertToLegacyResult(
+  calc: ExteriorCalculation
+): AnalysisResult {
+  const wallSegments = calc.wallBreakdown.map((w, i) => ({
+    id: `w${i + 1}`,
+    label: `${w.direction.charAt(0).toUpperCase() + w.direction.slice(1)} Wall`,
+    length: w.length,
+    height: w.height,
+    area: w.netArea,
+    openings: [] as AnalysisResult["wallSegments"][0]["openings"],
+  }));
+
+  return {
+    perimeter: calc.perimeter,
+    totalWallArea: calc.grossWallArea,
+    totalOpeningArea: calc.totalOpeningArea,
+    netCladdingArea: calc.claddingArea,
+    wallSegments,
+    floorHeight: calc.floorHeight,
+    numberOfFloors: calc.numberOfFloors,
+  };
+}
+
 export function ModelSettings() {
-  const { aiConfig, setAIConfig, analysisStep, drawings, setAnalysisStep, setResult, setActiveRightTab } = useBuildingStore();
+  const {
+    aiConfig,
+    setAIConfig,
+    analysisStep,
+    drawings,
+    setAnalysisStep,
+    setResult,
+    setActiveRightTab,
+    setBuildingData,
+    setExteriorCalc,
+    setAILogs,
+    clearAILogs,
+    setAnalysisError,
+    analysisError,
+  } = useBuildingStore();
 
   const currentProvider = PROVIDERS.find((p) => p.value === aiConfig.provider);
   const hasDrawings = Object.values(drawings).some((d) => d !== null);
@@ -75,49 +120,91 @@ export function ModelSettings() {
   const handleStartAnalysis = async () => {
     if (!hasDrawings || isAnalyzing) return;
 
-    const steps: AnalysisStep[] = [
-      "uploading",
-      "converting",
-      "analyzing-floor-plan",
-      "analyzing-elevation",
-      "analyzing-section",
-      "calculating",
-    ];
+    clearAILogs();
+    setAnalysisError(null);
+    setResult(null);
+    setBuildingData(null);
+    setExteriorCalc(null);
 
-    for (const step of steps) {
-      setAnalysisStep(step);
-      await new Promise((r) => setTimeout(r, 600 + Math.random() * 400));
+    try {
+      // Step 1: Convert PDFs to base64 images
+      setAnalysisStep("converting");
+
+      const drawingImages: Record<string, string> = {};
+      for (const [type, drawing] of Object.entries(drawings)) {
+        if (drawing?.imageUrl) {
+          // imageUrl is already a data URL from pdf-utils, extract base64
+          drawingImages[type] = drawing.imageUrl;
+        }
+      }
+
+      if (Object.keys(drawingImages).length === 0) {
+        throw new Error("No valid drawing images found. Please re-upload your PDF files.");
+      }
+
+      // Step 2: Send to API for analysis
+      setAnalysisStep("analyzing-floor-plan");
+
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          drawings: drawingImages,
+          provider: aiConfig.provider,
+          model: aiConfig.model,
+          temperature: aiConfig.temperature,
+        }),
+      });
+
+      const data: AnalysisResponse & { error?: string } = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || `Analysis failed (${response.status})`);
+      }
+
+      // Update progress based on completed logs
+      if (data.logs) {
+        const completedSteps = data.logs.map((l) => l.step);
+        if (completedSteps.includes("floor-plan"))
+          setAnalysisStep("analyzing-elevation");
+        if (completedSteps.includes("elevation"))
+          setAnalysisStep("analyzing-section");
+        if (completedSteps.includes("section"))
+          setAnalysisStep("calculating");
+      }
+
+      // Store AI data
+      setBuildingData(data.building);
+      setExteriorCalc(data.calculations);
+      setAILogs(data.logs);
+
+      // Convert to legacy result format for existing UI components
+      const legacyResult = convertToLegacyResult(data.calculations);
+
+      // Enrich wall segments with opening data from AI
+      if (data.building.floorPlan.openings.length > 0) {
+        for (const wall of legacyResult.wallSegments) {
+          const dir = wall.label.split(" ")[0].toLowerCase();
+          const wallOpenings = data.building.floorPlan.openings.filter(
+            (o) => o.wallDirection.toLowerCase() === dir
+          );
+          wall.openings = wallOpenings.map((o, j) => ({
+            id: `${wall.id}-o${j + 1}`,
+            type: o.type,
+            width: o.width / 1000,
+            height: o.height / 1000,
+          }));
+        }
+      }
+
+      setResult(legacyResult);
+      setAnalysisStep("complete");
+      setActiveRightTab("results");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      setAnalysisError(message);
+      setAnalysisStep("error");
     }
-
-    // Demo result — replace with real AI API call later
-    const demoResult: AnalysisResult = {
-      perimeter: 40.0,
-      totalWallArea: 120.0,
-      totalOpeningArea: 18.6,
-      netCladdingArea: 101.4,
-      floorHeight: 3.0,
-      numberOfFloors: 1,
-      wallSegments: [
-        { id: "w1", label: "North Wall", length: 12.0, height: 3.0, area: 30.6, openings: [
-          { id: "o1", type: "window", width: 1.8, height: 1.4 },
-          { id: "o2", type: "window", width: 1.8, height: 1.4 },
-        ]},
-        { id: "w2", label: "East Wall", length: 8.0, height: 3.0, area: 20.4, openings: [
-          { id: "o3", type: "door", width: 1.2, height: 2.1 },
-        ]},
-        { id: "w3", label: "South Wall", length: 12.0, height: 3.0, area: 28.8, openings: [
-          { id: "o4", type: "window", width: 2.4, height: 1.6 },
-          { id: "o5", type: "window", width: 1.2, height: 1.2 },
-        ]},
-        { id: "w4", label: "West Wall", length: 8.0, height: 3.0, area: 21.6, openings: [
-          { id: "o6", type: "window", width: 1.0, height: 1.2 },
-        ]},
-      ],
-    };
-
-    setResult(demoResult);
-    setAnalysisStep("complete");
-    setActiveRightTab("results");
   };
 
   return (
@@ -233,6 +320,91 @@ export function ModelSettings() {
               value={STEP_PROGRESS[analysisStep]}
               className="h-1.5"
             />
+            {/* Step completion indicators */}
+            {isAnalyzing && (
+              <div className="flex gap-3 mt-2">
+                {["floor-plan", "elevation", "section"].map((step) => {
+                  const stepKey = `analyzing-${step}` as AnalysisStep;
+                  const currentIdx = [
+                    "analyzing-floor-plan",
+                    "analyzing-elevation",
+                    "analyzing-section",
+                    "calculating",
+                    "complete",
+                  ].indexOf(analysisStep);
+                  const stepIdx = [
+                    "analyzing-floor-plan",
+                    "analyzing-elevation",
+                    "analyzing-section",
+                  ].indexOf(stepKey);
+                  const isDone = currentIdx > stepIdx;
+                  const isCurrent = analysisStep === stepKey;
+
+                  return (
+                    <div
+                      key={step}
+                      className="flex items-center gap-1 text-[10px]"
+                    >
+                      {isDone ? (
+                        <svg
+                          className="w-3 h-3 text-green-500"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={3}
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M5 13l4 4L19 7"
+                          />
+                        </svg>
+                      ) : isCurrent ? (
+                        <svg
+                          className="w-3 h-3 text-primary animate-spin"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                        >
+                          <circle
+                            cx="12"
+                            cy="12"
+                            r="10"
+                            stroke="currentColor"
+                            strokeWidth="3"
+                            strokeDasharray="60"
+                            strokeDashoffset="15"
+                          />
+                        </svg>
+                      ) : (
+                        <div className="w-3 h-3 rounded-full border border-border" />
+                      )}
+                      <span
+                        className={
+                          isDone
+                            ? "text-green-500"
+                            : isCurrent
+                              ? "text-primary"
+                              : "text-muted-foreground"
+                        }
+                      >
+                        {step === "floor-plan"
+                          ? "Floor"
+                          : step === "elevation"
+                            ? "Elev."
+                            : "Sect."}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Error display */}
+        {analysisStep === "error" && analysisError && (
+          <div className="p-2 rounded bg-destructive/10 border border-destructive/30">
+            <p className="text-xs text-destructive">{analysisError}</p>
           </div>
         )}
       </div>

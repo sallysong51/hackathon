@@ -1,4 +1,9 @@
 import { create } from "zustand";
+import type {
+  AILogEntry,
+  BuildingData,
+  ExteriorCalculation,
+} from "@/lib/ai/types";
 
 export type DrawingType = "floor-plan" | "elevation" | "section";
 
@@ -71,6 +76,24 @@ interface BuildingStore {
   result: AnalysisResult | null;
   setResult: (result: AnalysisResult | null) => void;
 
+  // AI-extracted building data (raw from AI)
+  buildingData: BuildingData | null;
+  setBuildingData: (data: BuildingData | null) => void;
+
+  // Exterior calculations (derived from buildingData)
+  exteriorCalc: ExteriorCalculation | null;
+  setExteriorCalc: (calc: ExteriorCalculation | null) => void;
+
+  // AI Logs
+  aiLogs: AILogEntry[];
+  setAILogs: (logs: AILogEntry[]) => void;
+  addAILog: (log: AILogEntry) => void;
+  clearAILogs: () => void;
+
+  // Error
+  analysisError: string | null;
+  setAnalysisError: (error: string | null) => void;
+
   // Manual corrections
   updateWallSegment: (id: string, updates: Partial<WallSegment>) => void;
   updateOpening: (
@@ -94,7 +117,7 @@ interface BuildingStore {
 
 const defaultAIConfig: AIModelConfig = {
   provider: "anthropic",
-  model: "claude-sonnet-4-5-20250514",
+  model: "claude-sonnet-4.6",
   temperature: 0.2,
 };
 
@@ -122,6 +145,20 @@ export const useBuildingStore = create<BuildingStore>((set) => ({
 
   result: null,
   setResult: (result) => set({ result }),
+
+  buildingData: null,
+  setBuildingData: (data) => set({ buildingData: data }),
+
+  exteriorCalc: null,
+  setExteriorCalc: (calc) => set({ exteriorCalc: calc }),
+
+  aiLogs: [],
+  setAILogs: (logs) => set({ aiLogs: logs }),
+  addAILog: (log) => set((state) => ({ aiLogs: [...state.aiLogs, log] })),
+  clearAILogs: () => set({ aiLogs: [] }),
+
+  analysisError: null,
+  setAnalysisError: (error) => set({ analysisError: error }),
 
   updateWallSegment: (id, updates) =>
     set((state) => {
@@ -164,6 +201,10 @@ export const useBuildingStore = create<BuildingStore>((set) => ({
       analysisStep: "idle",
       analysisProgress: 0,
       result: null,
+      buildingData: null,
+      exteriorCalc: null,
+      aiLogs: [],
+      analysisError: null,
       activeDrawingTab: "floor-plan",
       activeRightTab: "viewer",
     }),
