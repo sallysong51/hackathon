@@ -385,7 +385,7 @@ function ComparisonTable({
               <td className="py-2 px-2 text-right text-muted-foreground font-mono">%</td>
               {groundTruth && <td className="py-2 px-2 text-right font-mono text-foreground">-</td>}
               {firstRunResults.map((r) => {
-                const s = batchResponse.summary.find((s) => s.modelId === r.modelId);
+                const s = batchResponse.summary.find((sm) => sm.modelId === r.modelId);
                 return (
                   <td key={r.modelId} className="py-2 px-2 text-right font-mono font-semibold text-foreground">
                     {s?.avgAccuracy !== null ? `${s?.avgAccuracy?.toFixed(1)}%` : "-"}
@@ -398,7 +398,7 @@ function ComparisonTable({
               <td className="py-1.5 px-2 text-right text-muted-foreground font-mono">USD</td>
               {groundTruth && <td className="py-1.5 px-2 text-right font-mono text-foreground">-</td>}
               {firstRunResults.map((r) => {
-                const s = batchResponse.summary.find((s) => s.modelId === r.modelId);
+                const s = batchResponse.summary.find((sm) => sm.modelId === r.modelId);
                 return (
                   <td key={r.modelId} className="py-1.5 px-2 text-right font-mono text-muted-foreground">
                     {formatCost(s?.avgCost ?? 0)}
@@ -411,7 +411,7 @@ function ComparisonTable({
               <td className="py-1.5 px-2 text-right text-muted-foreground font-mono">s</td>
               {groundTruth && <td className="py-1.5 px-2 text-right font-mono text-foreground">-</td>}
               {firstRunResults.map((r) => {
-                const s = batchResponse.summary.find((s) => s.modelId === r.modelId);
+                const s = batchResponse.summary.find((sm) => sm.modelId === r.modelId);
                 return (
                   <td key={r.modelId} className="py-1.5 px-2 text-right font-mono text-muted-foreground">
                     {((s?.avgDuration ?? 0) / 1000).toFixed(1)}s

@@ -75,7 +75,7 @@ function exportCSV(result: {
   a.href = url;
   a.download = `exterior-calculation-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function exportPrintableReport(result: {
@@ -93,7 +93,10 @@ function exportPrintableReport(result: {
 }) {
   // Build the report HTML safely using DOM APIs
   const win = window.open("", "_blank");
-  if (!win) return;
+  if (!win) {
+    alert("Please allow popups to generate the report.");
+    return;
+  }
 
   const doc = win.document;
   doc.title = "Exterior Calculation Report";

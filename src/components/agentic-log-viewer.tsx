@@ -153,7 +153,7 @@ function CrossValidationPanel({ checks }: { checks: CrossValidationCheck[] }) {
   );
 }
 
-// ─���─ Sanity Check Panel ────────────────────────────────────────
+// ─── Sanity Check Panel ──────────────────────────────────────────
 
 function SanityCheckPanel({ result }: { result: SanityCheckResult }) {
   return (

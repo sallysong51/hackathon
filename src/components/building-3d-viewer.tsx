@@ -250,7 +250,7 @@ function RoofMesh({ roof }: { roof: Roof3D }) {
       case "flat":
         return createFlatRoofGeometry(roof.width, roof.depth, roof.eaveOverhang);
     }
-  }, [roof]);
+  }, [roof.type, roof.width, roof.depth, roof.ridgeHeight, roof.eaveOverhang]);
 
   useEffect(() => {
     return () => { geometry.dispose(); };
@@ -284,7 +284,7 @@ function RoofMesh({ roof }: { roof: Roof3D }) {
 function FoundationMesh({ foundation }: { foundation: Foundation3D }) {
   const geometry = useMemo(
     () => createFoundationGeometry(foundation.width, foundation.depth, foundation.height),
-    [foundation]
+    [foundation.width, foundation.depth, foundation.height]
   );
 
   useEffect(() => {

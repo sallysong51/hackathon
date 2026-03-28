@@ -315,6 +315,9 @@ function crossValidate(
   }
 
   // 3. Wall height: section vs elevation
+  const southFace = el.faces.find(
+    (f) => f.direction.toLowerCase() === "south"
+  );
   if (southFace) {
     const elevationWallHeight = southFace.wallHeight;
     const sectionWallHeight = sec.roomHeight; // approximate comparison
@@ -586,7 +589,9 @@ export async function agenticAnalyze(
   }
 
   let elevationData: ElevationResult | null = null;
-  if (drawings.elevation && !isCostExceeded()) {
+  if (drawings.elevation && isCostExceeded()) {
+    emitStep("Elevation Analysis", "skipped", 0, "Cost ceiling reached");
+  } else if (drawings.elevation) {
     const s = Date.now();
     const result = await analyzeStep<ElevationResult>(
       "elevation",
@@ -609,7 +614,9 @@ export async function agenticAnalyze(
   }
 
   let sectionData: SectionResult | null = null;
-  if (drawings.section && !isCostExceeded()) {
+  if (drawings.section && isCostExceeded()) {
+    emitStep("Section Analysis", "skipped", 0, "Cost ceiling reached");
+  } else if (drawings.section) {
     const s = Date.now();
     const result = await analyzeStep<SectionResult>(
       "section",
@@ -865,10 +872,15 @@ Focus on dimension lines, annotations, and measurement markings related to ${dis
         }));
         if (newSegments.length > 0) {
           fp.wallSegments = newSegments;
-          fp.buildingWidth = Math.max(...newSegments.map((s) => s.length));
-          fp.buildingDepth = Math.min(
-            ...newSegments.filter((s) => s.length > 0).map((s) => s.length)
-          );
+          // Derive width/depth from segments by axis rather than simple max/min
+          const nsLengths = newSegments
+            .filter((s) => ["north", "south"].includes(s.direction.toLowerCase()))
+            .map((s) => s.length);
+          const ewLengths = newSegments
+            .filter((s) => ["east", "west"].includes(s.direction.toLowerCase()))
+            .map((s) => s.length);
+          if (nsLengths.length > 0) fp.buildingWidth = Math.max(...nsLengths);
+          if (ewLengths.length > 0) fp.buildingDepth = Math.max(...ewLengths);
         }
 
         // Recalculate

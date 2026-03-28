@@ -257,6 +257,8 @@ export function ModelSettings() {
       const reader = response.body?.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let eventType = "";
+      let receivedComplete = false;
 
       if (reader) {
         while (true) {
@@ -267,10 +269,8 @@ export function ModelSettings() {
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
 
-          let eventType = "";
           for (const line of lines) {
             if (line === "") {
-              // Empty line = end of SSE event, reset for next event
               eventType = "";
             } else if (line.startsWith("event: ")) {
               eventType = line.slice(7);
@@ -281,6 +281,7 @@ export function ModelSettings() {
                 if (eventType === "progress" || eventType === "result" || eventType === "error") {
                   setBatchProgress((prev: string[]) => [...prev, data.message]);
                 } else if (eventType === "complete") {
+                  receivedComplete = true;
                   setBatchResponse(data as BatchTestResponse);
                   setAnalysisStep("complete");
                   setActiveRightTab("comparison");
@@ -294,7 +295,7 @@ export function ModelSettings() {
       }
 
       setBatchRunning(false);
-      if (useBuildingStore.getState().analysisStep !== "complete") {
+      if (!receivedComplete) {
         setAnalysisStep("complete");
       }
     } catch (err) {
