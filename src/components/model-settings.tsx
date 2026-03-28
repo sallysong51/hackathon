@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
-import { useBuildingStore } from "@/store/use-building-store";
+import { useBuildingStore, AnalysisResult, AnalysisStep } from "@/store/use-building-store";
 
 const PROVIDERS = [
   {
@@ -66,15 +66,58 @@ const STEP_PROGRESS: Record<string, number> = {
 };
 
 export function ModelSettings() {
-  const { aiConfig, setAIConfig, analysisStep, drawings } = useBuildingStore();
+  const { aiConfig, setAIConfig, analysisStep, drawings, setAnalysisStep, setResult, setActiveRightTab } = useBuildingStore();
 
   const currentProvider = PROVIDERS.find((p) => p.value === aiConfig.provider);
   const hasDrawings = Object.values(drawings).some((d) => d !== null);
   const isAnalyzing = !["idle", "complete", "error"].includes(analysisStep);
 
-  const handleStartAnalysis = () => {
-    // Placeholder — AI analysis will be wired later
-    console.log("Analysis would start with config:", aiConfig);
+  const handleStartAnalysis = async () => {
+    if (!hasDrawings || isAnalyzing) return;
+
+    const steps: AnalysisStep[] = [
+      "uploading",
+      "converting",
+      "analyzing-floor-plan",
+      "analyzing-elevation",
+      "analyzing-section",
+      "calculating",
+    ];
+
+    for (const step of steps) {
+      setAnalysisStep(step);
+      await new Promise((r) => setTimeout(r, 600 + Math.random() * 400));
+    }
+
+    // Demo result — replace with real AI API call later
+    const demoResult: AnalysisResult = {
+      perimeter: 40.0,
+      totalWallArea: 120.0,
+      totalOpeningArea: 18.6,
+      netCladdingArea: 101.4,
+      floorHeight: 3.0,
+      numberOfFloors: 1,
+      wallSegments: [
+        { id: "w1", label: "North Wall", length: 12.0, height: 3.0, area: 30.6, openings: [
+          { id: "o1", type: "window", width: 1.8, height: 1.4 },
+          { id: "o2", type: "window", width: 1.8, height: 1.4 },
+        ]},
+        { id: "w2", label: "East Wall", length: 8.0, height: 3.0, area: 20.4, openings: [
+          { id: "o3", type: "door", width: 1.2, height: 2.1 },
+        ]},
+        { id: "w3", label: "South Wall", length: 12.0, height: 3.0, area: 28.8, openings: [
+          { id: "o4", type: "window", width: 2.4, height: 1.6 },
+          { id: "o5", type: "window", width: 1.2, height: 1.2 },
+        ]},
+        { id: "w4", label: "West Wall", length: 8.0, height: 3.0, area: 21.6, openings: [
+          { id: "o6", type: "window", width: 1.0, height: 1.2 },
+        ]},
+      ],
+    };
+
+    setResult(demoResult);
+    setAnalysisStep("complete");
+    setActiveRightTab("results");
   };
 
   return (

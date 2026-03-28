@@ -18,7 +18,8 @@ export async function pdfToImage(
   canvas.width = viewport.width;
   canvas.height = viewport.height;
 
-  const ctx = canvas.getContext("2d")!;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Failed to get canvas 2D context");
   await page.render({ canvasContext: ctx, viewport }).promise;
 
   return canvas.toDataURL("image/png");

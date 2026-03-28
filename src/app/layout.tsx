@@ -30,7 +30,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={cn(geistSans.variable, geistMono.variable)}
+      className={cn("dark", geistSans.variable, geistMono.variable)}
     >
       <body className="antialiased overflow-hidden">
         <TooltipProvider>{children}</TooltipProvider>
