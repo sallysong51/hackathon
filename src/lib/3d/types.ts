@@ -5,7 +5,7 @@ export type Direction = "north" | "south" | "east" | "west";
 export interface Opening3D {
   type: "window" | "door";
   code: string;
-  /** Horizontal offset from left edge of wall (m) */
+  /** Left edge position from left edge of wall (m) */
   x: number;
   /** Vertical offset from bottom of wall (m) */
   y: number;

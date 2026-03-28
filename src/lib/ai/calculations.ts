@@ -48,13 +48,12 @@ export function calculateExterior(building: BuildingData): ExteriorCalculation {
   if (elevation.roofType === "gable" && primaryFace) {
     const ridgeAboveEave = primaryFace.ridgeHeight - primaryFace.eaveHeight;
     if (ridgeAboveEave > 0) {
-      // Two gable ends — find the width of the gable walls (shorter sides typically)
-      // Use building width or depth depending on gable orientation
-      const gableWidthMm = Math.min(
-        floorPlan.buildingWidth,
-        floorPlan.buildingDepth
-      );
-      const gableWidthM = gableWidthMm / 1000;
+      // Gable ends are on the shorter walls. Use actual wall segment lengths
+      // from wallBreakdown (east/west) if available, falling back to Math.min.
+      const eastWall = wallBreakdown.find((w) => w.direction.toLowerCase() === "east");
+      const westWall = wallBreakdown.find((w) => w.direction.toLowerCase() === "west");
+      const gableWidthM = eastWall?.length ?? westWall?.length
+        ?? (Math.min(floorPlan.buildingWidth, floorPlan.buildingDepth) / 1000);
       const gableHeightM = ridgeAboveEave / 1000;
       // Two triangular gable ends
       gableArea = round2(2 * 0.5 * gableWidthM * gableHeightM);
@@ -63,6 +62,16 @@ export function calculateExterior(building: BuildingData): ExteriorCalculation {
 
   // Cladding area = net wall + gable + 10% waste factor
   const claddingArea = round2((netWallArea + gableArea) * 1.1);
+
+  // Parse panel dimensions from cladding string (e.g. "28x170mm" → 28, 170)
+  const dimMatch = (elevation.claddingDimensions || "").match(/(\d+)\s*[x×]\s*(\d+)/);
+  const panelThickness = dimMatch ? parseInt(dimMatch[1], 10) : 28;
+  const panelWidth = dimMatch ? parseInt(dimMatch[2], 10) : 170;
+  const panelWidthM = panelWidth / 1000;
+
+  // Linear meters = gross wall area / panel width (no deductions per spec)
+  const linearMeters = round2(panelWidthM > 0 ? grossWallArea / panelWidthM : 0);
+  const linearMetersWithWaste = round2(linearMeters * 1.075); // ~7.5% waste
 
   return {
     perimeter,
@@ -74,6 +83,14 @@ export function calculateExterior(building: BuildingData): ExteriorCalculation {
     claddingMaterial: {
       type: elevation.claddingType || "Unknown",
       dimensions: elevation.claddingDimensions || "Unknown",
+    },
+    cladding: {
+      material: elevation.claddingType || "Unknown",
+      panelWidth,
+      panelThickness,
+      linearMeters,
+      linearMetersWithWaste,
+      squareMeters: claddingArea,
     },
     wallBreakdown,
     numberOfFloors,

@@ -14,17 +14,17 @@ const DRAWING_TYPES: { type: DrawingType; label: string; desc: string }[] = [
   {
     type: "floor-plan",
     label: "Floor Plan",
-    desc: "Pohjakuva",
+    desc: "Top-down view of layout",
   },
   {
     type: "elevation",
     label: "Elevation",
-    desc: "Julkisivut",
+    desc: "Exterior facade views",
   },
   {
     type: "section",
     label: "Section",
-    desc: "Leikkaus",
+    desc: "Cross-section cut-through",
   },
 ];
 

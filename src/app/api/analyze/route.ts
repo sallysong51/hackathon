@@ -1,16 +1,19 @@
 export const maxDuration = 300;
 
-import { generateText, Output } from "ai";
+import {
+  type BuildingData,
+  type AILogEntry,
+  type AnalysisResponse,
+  type AgenticConfig,
+  DEFAULT_AGENTIC_CONFIG,
+  type FloorPlanResult,
+  type ElevationResult,
+  type SectionResult,
+} from "@/lib/ai/types";
 import {
   floorPlanResultSchema,
   elevationResultSchema,
   sectionResultSchema,
-  type FloorPlanResult,
-  type ElevationResult,
-  type SectionResult,
-  type BuildingData,
-  type AILogEntry,
-  type AnalysisResponse,
 } from "@/lib/ai/types";
 import {
   FLOOR_PLAN_PROMPT,
@@ -18,38 +21,34 @@ import {
   SECTION_PROMPT,
 } from "@/lib/ai/prompts";
 import { calculateExterior } from "@/lib/ai/calculations";
+import { generateText, Output } from "ai";
+import { agenticAnalyze } from "@/lib/ai/agentic-analyzer";
 
 interface AnalyzeRequest {
   drawings: {
-    "floor-plan"?: string; // base64 image
+    "floor-plan"?: string;
     elevation?: string;
     section?: string;
   };
-  provider: string;
   model: string;
   temperature: number;
+  agentic?: boolean | Partial<AgenticConfig>;
 }
 
-// Map frontend provider/model to AI Gateway model string
-function toGatewayModel(provider: string, model: string): string {
-  // If already in gateway format (provider/model), return as-is
-  if (model.includes("/")) return model;
-  return `${provider}/${model}`;
-}
-
+// Legacy single-step analysis (kept for non-agentic mode)
 async function analyzeDrawing<T>(
   step: AILogEntry["step"],
   prompt: string,
   schema: Parameters<typeof Output.object>[0]["schema"],
   imageBase64: string,
-  gatewayModel: string,
+  modelId: string,
   temperature: number
 ): Promise<{ data: T | null; log: AILogEntry }> {
   const startTime = Date.now();
 
   try {
     const result = await generateText({
-      model: gatewayModel,
+      model: modelId,
       temperature,
       output: Output.object({ schema }),
       messages: [
@@ -77,7 +76,7 @@ async function analyzeDrawing<T>(
           output: result.usage?.outputTokens ?? 0,
         },
         durationMs,
-        model: gatewayModel,
+        model: modelId,
         success: true,
       },
     };
@@ -94,7 +93,7 @@ async function analyzeDrawing<T>(
         parsedData: null,
         tokensUsed: { input: 0, output: 0 },
         durationMs,
-        model: gatewayModel,
+        model: modelId,
         success: false,
         error: errorMessage,
       },
@@ -103,8 +102,6 @@ async function analyzeDrawing<T>(
 }
 
 export async function POST(request: Request) {
-  const totalStart = Date.now();
-
   let body: AnalyzeRequest;
   try {
     body = await request.json();
@@ -112,7 +109,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid request body" }, { status: 400 });
   }
 
-  const { drawings, provider, model, temperature } = body;
+  const { drawings, model, temperature, agentic } = body;
 
   if (!drawings["floor-plan"] && !drawings.elevation && !drawings.section) {
     return Response.json(
@@ -121,10 +118,55 @@ export async function POST(request: Request) {
     );
   }
 
-  const gatewayModel = toGatewayModel(provider, model);
+  const modelId = model || "anthropic/claude-sonnet-4.6";
+  const [provider] = modelId.split("/");
+
+  // ─── Agentic Mode ───────────────────────────────────────────
+  if (agentic) {
+    const agenticConfig: AgenticConfig = {
+      ...DEFAULT_AGENTIC_CONFIG,
+      ...(typeof agentic === "object" ? agentic : {}),
+    };
+
+    try {
+      const result = await agenticAnalyze(
+        drawings,
+        modelId,
+        temperature,
+        agenticConfig
+      );
+
+      const response: AnalysisResponse = {
+        building: result.building,
+        calculations: result.calculations,
+        logs: result.logs,
+        totalDurationMs: result.totalDurationMs,
+        model: modelId,
+        provider,
+        agentSteps: result.agentSteps,
+        confidence: result.confidence,
+        retryCount: result.retryCount,
+        totalApiCalls: result.totalApiCalls,
+        totalCostUSD: result.totalCostUSD,
+        crossValidation: result.crossValidation,
+        sanityCheck: result.sanityCheck,
+      };
+
+      return Response.json(response);
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
+      return Response.json(
+        { error: `Agentic analysis failed: ${errorMessage}` },
+        { status: 500 }
+      );
+    }
+  }
+
+  // ─── Legacy Sequential Mode ─────────────────────────────────
+  const totalStart = Date.now();
   const logs: AILogEntry[] = [];
 
-  // Step 1: Floor plan analysis
   let floorPlanData: FloorPlanResult | null = null;
   if (drawings["floor-plan"]) {
     const result = await analyzeDrawing<FloorPlanResult>(
@@ -132,14 +174,13 @@ export async function POST(request: Request) {
       FLOOR_PLAN_PROMPT,
       floorPlanResultSchema,
       drawings["floor-plan"],
-      gatewayModel,
+      modelId,
       temperature
     );
     floorPlanData = result.data;
     logs.push(result.log);
   }
 
-  // Step 2: Elevation analysis
   let elevationData: ElevationResult | null = null;
   if (drawings.elevation) {
     const result = await analyzeDrawing<ElevationResult>(
@@ -147,14 +188,13 @@ export async function POST(request: Request) {
       ELEVATION_PROMPT,
       elevationResultSchema,
       drawings.elevation,
-      gatewayModel,
+      modelId,
       temperature
     );
     elevationData = result.data;
     logs.push(result.log);
   }
 
-  // Step 3: Section analysis
   let sectionData: SectionResult | null = null;
   if (drawings.section) {
     const result = await analyzeDrawing<SectionResult>(
@@ -162,14 +202,13 @@ export async function POST(request: Request) {
       SECTION_PROMPT,
       sectionResultSchema,
       drawings.section,
-      gatewayModel,
+      modelId,
       temperature
     );
     sectionData = result.data;
     logs.push(result.log);
   }
 
-  // Check for critical failures
   const failedSteps = logs.filter((l) => !l.success);
   if (failedSteps.length === logs.length && logs.length > 0) {
     return Response.json(
@@ -182,7 +221,6 @@ export async function POST(request: Request) {
     );
   }
 
-  // Fill defaults for missing drawings
   const building: BuildingData = {
     floorPlan: floorPlanData ?? {
       buildingWidth: 12000,
@@ -233,7 +271,7 @@ export async function POST(request: Request) {
     calculations,
     logs,
     totalDurationMs,
-    model: gatewayModel,
+    model: modelId,
     provider,
   };
 

@@ -104,6 +104,14 @@ export interface ExteriorCalculation {
     type: string;
     dimensions: string;
   };
+  cladding: {
+    material: string;
+    panelWidth: number;        // mm
+    panelThickness: number;    // mm
+    linearMeters: number;      // total panel length (m)
+    linearMetersWithWaste: number; // with waste factor
+    squareMeters: number;      // m²
+  };
   wallBreakdown: WallBreakdown[];
   numberOfFloors: number;
   floorHeight: number; // m
@@ -111,8 +119,18 @@ export interface ExteriorCalculation {
 
 // ─── AI Log Entry ───────────────────────────────────────────────
 
+export type AnalysisStepName =
+  | "floor-plan"
+  | "elevation"
+  | "section"
+  | "self-validation"
+  | "cross-validation"
+  | "reanalysis"
+  | "sanity-check"
+  | "comprehensive";
+
 export interface AILogEntry {
-  step: "floor-plan" | "elevation" | "section";
+  step: AnalysisStepName;
   prompt: string;
   rawResponse: string;
   parsedData: FloorPlanResult | ElevationResult | SectionResult | null;
@@ -121,6 +139,77 @@ export interface AILogEntry {
   model: string;
   success: boolean;
   error?: string;
+}
+
+// ─── Agentic Pipeline Types ────────────────────────────────────
+
+export interface AgenticConfig {
+  maxRetries: number;           // max re-analysis attempts (default 3)
+  confidenceThreshold: number;  // minimum confidence 0-1 (default 0.8)
+  crossValidate: boolean;       // enable cross-validation (default true)
+  maxCostUSD: number;           // cost ceiling in USD (default 1.0)
+  enabled: boolean;             // toggle agentic mode on/off
+}
+
+export const DEFAULT_AGENTIC_CONFIG: AgenticConfig = {
+  maxRetries: 3,
+  confidenceThreshold: 0.8,
+  crossValidate: true,
+  maxCostUSD: 1.0,
+  enabled: true,
+};
+
+export type AgentStepStatus = "running" | "success" | "warning" | "error" | "skipped";
+
+export interface AgentStep {
+  id: number;
+  name: string;
+  status: AgentStepStatus;
+  durationMs: number;
+  detail?: string;             // human-readable detail (e.g. "Discrepancy found: building width 18072 vs 18100")
+  substeps?: string[];         // sub-actions taken during this step
+}
+
+export interface CrossValidationCheck {
+  name: string;
+  label: string;
+  valueA: number;
+  valueB: number;
+  sourceA: string;             // e.g. "floor-plan"
+  sourceB: string;             // e.g. "elevation"
+  toleranceMm: number;
+  passed: boolean;
+  discrepancyMm: number;
+}
+
+export interface SanityCheckResult {
+  passed: boolean;
+  checks: {
+    name: string;
+    value: number;
+    unit: string;
+    min: number;
+    max: number;
+    passed: boolean;
+    description: string;
+  }[];
+}
+
+export interface AgenticAnalysisResult {
+  building: BuildingData;
+  calculations: ExteriorCalculation;
+  logs: AILogEntry[];
+  agentSteps: AgentStep[];
+  confidence: number;          // 0-1 overall confidence
+  retryCount: number;
+  totalApiCalls: number;
+  totalCostUSD: number;
+  totalDurationMs: number;
+  totalTokens: { input: number; output: number };
+  crossValidation: CrossValidationCheck[];
+  sanityCheck: SanityCheckResult;
+  model: string;
+  provider: string;
 }
 
 // ─── Full Analysis Response ─────────────────────────────────────
@@ -132,4 +221,12 @@ export interface AnalysisResponse {
   totalDurationMs: number;
   model: string;
   provider: string;
+  // Agentic fields (present when agentic mode is enabled)
+  agentSteps?: AgentStep[];
+  confidence?: number;
+  retryCount?: number;
+  totalApiCalls?: number;
+  totalCostUSD?: number;
+  crossValidation?: CrossValidationCheck[];
+  sanityCheck?: SanityCheckResult;
 }

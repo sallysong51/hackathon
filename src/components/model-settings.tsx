@@ -1,5 +1,6 @@
 "use client";
 
+import { useState, useCallback } from "react";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
@@ -12,42 +13,18 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   useBuildingStore,
   type AnalysisResult,
   type AnalysisStep,
 } from "@/store/use-building-store";
 import type { AnalysisResponse, ExteriorCalculation } from "@/lib/ai/types";
+import { pdfToAnalysisImage } from "@/lib/pdf-utils";
+import { getAvailableModels, formatCost } from "@/lib/ai/cost-tracker";
+import type { BatchTestResponse } from "@/app/api/batch-test/route";
 
-const PROVIDERS = [
-  {
-    label: "Anthropic",
-    value: "anthropic",
-    models: [
-      { label: "Claude Sonnet 4.6", value: "claude-sonnet-4.6" },
-      { label: "Claude Sonnet 4.5", value: "claude-sonnet-4.5" },
-      { label: "Claude Haiku 4.5", value: "claude-haiku-4.5" },
-    ],
-  },
-  {
-    label: "OpenAI",
-    value: "openai",
-    models: [
-      { label: "GPT-5.4", value: "gpt-5.4" },
-      { label: "GPT-5.4 Mini", value: "gpt-5.4-mini" },
-      { label: "GPT-4o", value: "gpt-4o" },
-    ],
-  },
-  {
-    label: "Google",
-    value: "google",
-    models: [
-      { label: "Gemini 2.5 Pro", value: "gemini-2.5-pro" },
-      { label: "Gemini 2.5 Flash", value: "gemini-2.5-flash" },
-      { label: "Gemini 3.1 Pro Preview", value: "gemini-3.1-pro-preview" },
-    ],
-  },
-];
+const MODELS = getAvailableModels();
 
 const STEP_LABELS: Record<string, string> = {
   idle: "Ready",
@@ -111,29 +88,61 @@ export function ModelSettings() {
     clearAILogs,
     setAnalysisError,
     analysisError,
+    setBatchResponse,
+    setBatchProgress,
+    setBatchRunning,
+    agenticConfig,
+    setAgenticConfig,
+    setAgentSteps,
+    clearAgentSteps,
+    setConfidence,
+    setRetryCount,
+    setTotalApiCalls,
+    setTotalCostUSD,
+    setCrossValidation,
+    setSanityCheck,
   } = useBuildingStore();
 
-  const currentProvider = PROVIDERS.find((p) => p.value === aiConfig.provider);
+  const [isMultiMode, setIsMultiMode] = useState(false);
+  const [selectedModels, setSelectedModels] = useState<string[]>([MODELS[0].id]);
+  const [repeatCount, setRepeatCount] = useState(1);
+
   const hasDrawings = Object.values(drawings).some((d) => d !== null);
   const isAnalyzing = !["idle", "complete", "error"].includes(analysisStep);
 
+  const toggleModel = useCallback((modelId: string) => {
+    setSelectedModels((prev) =>
+      prev.includes(modelId)
+        ? prev.filter((m) => m !== modelId)
+        : [...prev, modelId]
+    );
+  }, []);
+
+  // ── Single-model analysis (supports agentic mode) ──
   const handleStartAnalysis = async () => {
     if (!hasDrawings || isAnalyzing) return;
 
     clearAILogs();
+    clearAgentSteps();
     setAnalysisError(null);
     setResult(null);
     setBuildingData(null);
     setExteriorCalc(null);
+    setConfidence(null);
+    setRetryCount(0);
+    setTotalApiCalls(0);
+    setTotalCostUSD(0);
+    setCrossValidation([]);
+    setSanityCheck(null);
 
     try {
-      // Step 1: Convert PDFs to base64 images
       setAnalysisStep("converting");
 
       const drawingImages: Record<string, string> = {};
       for (const [type, drawing] of Object.entries(drawings)) {
-        if (drawing?.imageUrl) {
-          // imageUrl is already a data URL from pdf-utils, extract base64
+        if (drawing?.file) {
+          drawingImages[type] = await pdfToAnalysisImage(drawing.file);
+        } else if (drawing?.imageUrl) {
           drawingImages[type] = drawing.imageUrl;
         }
       }
@@ -142,7 +151,6 @@ export function ModelSettings() {
         throw new Error("No valid drawing images found. Please re-upload your PDF files.");
       }
 
-      // Step 2: Send to API for analysis
       setAnalysisStep("analyzing-floor-plan");
 
       const response = await fetch("/api/analyze", {
@@ -150,9 +158,9 @@ export function ModelSettings() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           drawings: drawingImages,
-          provider: aiConfig.provider,
           model: aiConfig.model,
           temperature: aiConfig.temperature,
+          agentic: agenticConfig.enabled ? agenticConfig : false,
         }),
       });
 
@@ -162,26 +170,22 @@ export function ModelSettings() {
         throw new Error(data.error || `Analysis failed (${response.status})`);
       }
 
-      // Update progress based on completed logs
-      if (data.logs) {
-        const completedSteps = data.logs.map((l) => l.step);
-        if (completedSteps.includes("floor-plan"))
-          setAnalysisStep("analyzing-elevation");
-        if (completedSteps.includes("elevation"))
-          setAnalysisStep("analyzing-section");
-        if (completedSteps.includes("section"))
-          setAnalysisStep("calculating");
-      }
-
-      // Store AI data
+      setAnalysisStep("calculating");
       setBuildingData(data.building);
       setExteriorCalc(data.calculations);
       setAILogs(data.logs);
 
-      // Convert to legacy result format for existing UI components
+      // Set agentic results if present
+      if (data.agentSteps) setAgentSteps(data.agentSteps);
+      if (data.confidence != null) setConfidence(data.confidence);
+      if (data.retryCount != null) setRetryCount(data.retryCount);
+      if (data.totalApiCalls != null) setTotalApiCalls(data.totalApiCalls);
+      if (data.totalCostUSD != null) setTotalCostUSD(data.totalCostUSD);
+      if (data.crossValidation) setCrossValidation(data.crossValidation);
+      if (data.sanityCheck) setSanityCheck(data.sanityCheck);
+
       const legacyResult = convertToLegacyResult(data.calculations);
 
-      // Enrich wall segments with opening data from AI
       if (data.building.floorPlan.openings.length > 0) {
         for (const wall of legacyResult.wallSegments) {
           const dir = wall.label.split(" ")[0].toLowerCase();
@@ -199,11 +203,105 @@ export function ModelSettings() {
 
       setResult(legacyResult);
       setAnalysisStep("complete");
-      setActiveRightTab("results");
+      setActiveRightTab(agenticConfig.enabled ? "agent" : "results");
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
       setAnalysisError(message);
       setAnalysisStep("error");
+    }
+  };
+
+  // ── Multi-model batch analysis ──
+  const handleStartBatchAnalysis = async () => {
+    if (!hasDrawings || isAnalyzing || selectedModels.length === 0) return;
+
+    clearAILogs();
+    setAnalysisError(null);
+    setBatchResponse(null);
+    setBatchProgress([]);
+    setBatchRunning(true);
+    setAnalysisStep("converting");
+
+    try {
+      const drawingImages: Record<string, string> = {};
+      for (const [type, drawing] of Object.entries(drawings)) {
+        if (drawing?.file) {
+          drawingImages[type] = await pdfToAnalysisImage(drawing.file);
+        } else if (drawing?.imageUrl) {
+          drawingImages[type] = drawing.imageUrl;
+        }
+      }
+
+      if (Object.keys(drawingImages).length === 0) {
+        throw new Error("No valid drawing images found.");
+      }
+
+      setAnalysisStep("analyzing-floor-plan");
+
+      const response = await fetch("/api/batch-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          drawings: drawingImages,
+          models: selectedModels,
+          temperature: aiConfig.temperature,
+          runs: repeatCount,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Batch test failed (${response.status})`);
+      }
+
+      // Read SSE stream
+      const reader = response.body?.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          let eventType = "";
+          for (const line of lines) {
+            if (line === "") {
+              // Empty line = end of SSE event, reset for next event
+              eventType = "";
+            } else if (line.startsWith("event: ")) {
+              eventType = line.slice(7);
+            } else if (line.startsWith("data: ")) {
+              const jsonStr = line.slice(6);
+              try {
+                const data = JSON.parse(jsonStr);
+                if (eventType === "progress" || eventType === "result" || eventType === "error") {
+                  setBatchProgress((prev: string[]) => [...prev, data.message]);
+                } else if (eventType === "complete") {
+                  setBatchResponse(data as BatchTestResponse);
+                  setAnalysisStep("complete");
+                  setActiveRightTab("comparison");
+                }
+              } catch {
+                // skip invalid JSON
+              }
+            }
+          }
+        }
+      }
+
+      setBatchRunning(false);
+      if (useBuildingStore.getState().analysisStep !== "complete") {
+        setAnalysisStep("complete");
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown error";
+      setAnalysisError(message);
+      setAnalysisStep("error");
+      setBatchRunning(false);
     }
   };
 
@@ -229,51 +327,185 @@ export function ModelSettings() {
       </div>
 
       <div className="space-y-3">
-        {/* Provider */}
-        <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Provider</Label>
-          <Select
-            value={aiConfig.provider}
-            onValueChange={(v) => {
-              const p = PROVIDERS.find((p) => p.value === v);
-              setAIConfig({
-                provider: v,
-                model: p?.models[0]?.value || "",
-              });
-            }}
+        {/* Mode Toggle */}
+        <div className="flex items-center gap-2 p-1.5 rounded-md bg-muted/30 border border-border/50">
+          <button
+            onClick={() => setIsMultiMode(false)}
+            className={`flex-1 text-xs py-1.5 rounded transition-colors ${
+              !isMultiMode
+                ? "bg-primary/15 text-primary font-medium"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
           >
-            <SelectTrigger className="h-8 text-xs bg-input border-border">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PROVIDERS.map((p) => (
-                <SelectItem key={p.value} value={p.value} className="text-xs">
-                  {p.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            Single Model
+          </button>
+          <button
+            onClick={() => setIsMultiMode(true)}
+            className={`flex-1 text-xs py-1.5 rounded transition-colors ${
+              isMultiMode
+                ? "bg-primary/15 text-primary font-medium"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Multi Compare
+          </button>
         </div>
 
-        {/* Model */}
-        <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Model</Label>
-          <Select
-            value={aiConfig.model}
-            onValueChange={(v) => setAIConfig({ model: v })}
-          >
-            <SelectTrigger className="h-8 text-xs bg-input border-border">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {currentProvider?.models.map((m) => (
-                <SelectItem key={m.value} value={m.value} className="text-xs">
-                  {m.label}
-                </SelectItem>
+        {!isMultiMode ? (
+          /* ── Single model selector ── */
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs text-muted-foreground">Model</Label>
+              <Badge
+                variant="outline"
+                className="text-[10px] px-1.5 py-0 border-border text-muted-foreground"
+              >
+                {MODELS.find((m) => m.id === aiConfig.model)?.provider ?? "AI Gateway"}
+              </Badge>
+            </div>
+            <Select
+              value={aiConfig.model}
+              onValueChange={(v) => setAIConfig({ model: v })}
+            >
+              <SelectTrigger className="h-8 text-xs bg-input border-border">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MODELS.map((m) => (
+                  <SelectItem key={m.id} value={m.id} className="text-xs">
+                    <div className="flex items-center justify-between w-full gap-4">
+                      <span>{m.label}</span>
+                      <span className="text-muted-foreground text-[10px] font-mono">
+                        {formatCost(m.costPer1kInput)}/1k
+                      </span>
+                    </div>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        ) : (
+          /* ── Multi model checkboxes ── */
+          <div className="space-y-1.5">
+            <Label className="text-xs text-muted-foreground">Select Models</Label>
+            <div className="space-y-1.5">
+              {MODELS.map((m) => (
+                <label
+                  key={m.id}
+                  className="flex items-center gap-2 p-2 rounded-md hover:bg-muted/20 cursor-pointer transition-colors"
+                >
+                  <Checkbox
+                    checked={selectedModels.includes(m.id)}
+                    onChange={() => toggleModel(m.id)}
+                  />
+                  <div className="flex items-center justify-between flex-1 min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-foreground">{m.label}</span>
+                      <Badge
+                        variant="outline"
+                        className="text-[9px] px-1 py-0 border-border text-muted-foreground"
+                      >
+                        {m.provider}
+                      </Badge>
+                    </div>
+                    <span className="text-[10px] font-mono text-muted-foreground">
+                      {formatCost(m.costPer1kInput)}/1k
+                    </span>
+                  </div>
+                </label>
               ))}
-            </SelectContent>
-          </Select>
-        </div>
+            </div>
+
+            {/* Repeat count for consistency testing */}
+            <div className="flex items-center justify-between pt-1">
+              <Label className="text-xs text-muted-foreground">Repeat runs</Label>
+              <Select
+                value={String(repeatCount)}
+                onValueChange={(v) => setRepeatCount(Number(v))}
+              >
+                <SelectTrigger className="h-7 w-20 text-xs bg-input border-border">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[1, 2, 3, 5].map((n) => (
+                    <SelectItem key={n} value={String(n)} className="text-xs">
+                      {n}x
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        )}
+
+        {/* Agentic Mode Toggle */}
+        {!isMultiMode && (
+          <div className="space-y-2 p-2.5 rounded-md border border-border/50 bg-muted/10">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <svg className="w-3.5 h-3.5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5" />
+                </svg>
+                <Label className="text-xs text-foreground font-medium">Agentic Mode</Label>
+              </div>
+              <button
+                onClick={() => setAgenticConfig({ enabled: !agenticConfig.enabled })}
+                className={`relative w-9 h-5 rounded-full transition-colors ${
+                  agenticConfig.enabled ? "bg-primary" : "bg-muted-foreground/30"
+                }`}
+              >
+                <div
+                  className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                    agenticConfig.enabled ? "translate-x-4" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
+            </div>
+            {agenticConfig.enabled && (
+              <div className="space-y-1.5 pt-1">
+                <p className="text-[10px] text-muted-foreground leading-relaxed">
+                  AI self-validates, cross-validates across drawings, and retries on discrepancies.
+                </p>
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-muted-foreground">Max retries</span>
+                  <Select
+                    value={String(agenticConfig.maxRetries)}
+                    onValueChange={(v) => setAgenticConfig({ maxRetries: Number(v) })}
+                  >
+                    <SelectTrigger className="h-6 w-14 text-[10px] bg-input border-border">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[1, 2, 3, 5].map((n) => (
+                        <SelectItem key={n} value={String(n)} className="text-[10px]">
+                          {n}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-muted-foreground">Cost limit</span>
+                  <Select
+                    value={String(agenticConfig.maxCostUSD)}
+                    onValueChange={(v) => setAgenticConfig({ maxCostUSD: Number(v) })}
+                  >
+                    <SelectTrigger className="h-6 w-16 text-[10px] bg-input border-border">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[0.25, 0.5, 1.0, 2.0, 5.0].map((n) => (
+                        <SelectItem key={n} value={String(n)} className="text-[10px]">
+                          ${n}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Temperature */}
         <div className="space-y-1.5">
@@ -296,13 +528,19 @@ export function ModelSettings() {
           />
         </div>
 
-        {/* Start Analysis Button */}
+        {/* Start Button */}
         <button
-          onClick={handleStartAnalysis}
-          disabled={!hasDrawings || isAnalyzing}
+          onClick={isMultiMode ? handleStartBatchAnalysis : handleStartAnalysis}
+          disabled={!hasDrawings || isAnalyzing || (isMultiMode && selectedModels.length === 0)}
           className="w-full h-10 rounded-md font-semibold text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed bg-primary text-primary-foreground hover:bg-primary/90 glow-cyan"
         >
-          {isAnalyzing ? "Analyzing..." : "Start Analysis"}
+          {isAnalyzing
+            ? "Analyzing..."
+            : isMultiMode
+              ? `Compare ${selectedModels.length} Model${selectedModels.length !== 1 ? "s" : ""}`
+              : agenticConfig.enabled
+                ? "Start Agentic Analysis"
+                : "Start Analysis"}
         </button>
 
         {/* Progress */}
@@ -320,8 +558,7 @@ export function ModelSettings() {
               value={STEP_PROGRESS[analysisStep]}
               className="h-1.5"
             />
-            {/* Step completion indicators */}
-            {isAnalyzing && (
+            {isAnalyzing && !isMultiMode && (
               <div className="flex gap-3 mt-2">
                 {["floor-plan", "elevation", "section"].map((step) => {
                   const stepKey = `analyzing-${step}` as AnalysisStep;

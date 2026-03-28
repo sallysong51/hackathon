@@ -4,7 +4,7 @@ import * as THREE from "three";
  * Creates a foundation/socket geometry as a hollow box frame.
  * Uses Shape + Holes to create walls without a floor.
  *
- * The geometry sits at y=0, extending downward (negative Y) by height.
+ * The geometry sits at y=0, extending upward to y=height (visible plinth/socket).
  * Centered at origin in XZ.
  */
 export function createFoundationGeometry(
