@@ -125,6 +125,7 @@ function UploadSlot({
       <div className="flex items-center gap-3">
         {drawing?.thumbnailUrl ? (
           <div className="w-12 h-12 rounded border border-border overflow-hidden flex-shrink-0 bg-black/20">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={drawing.thumbnailUrl}
               alt={label}

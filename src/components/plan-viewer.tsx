@@ -44,6 +44,7 @@ export function PlanViewer() {
       <div className="flex-1 relative overflow-hidden m-3 mt-0 rounded-lg border border-border blueprint-grid">
         {currentDrawing?.imageUrl ? (
           <div className="absolute inset-0 flex items-center justify-center p-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={currentDrawing.imageUrl}
               alt={`${activeDrawingTab} drawing`}
